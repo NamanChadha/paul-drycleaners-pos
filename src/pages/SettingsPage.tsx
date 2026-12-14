@@ -155,7 +155,11 @@ export function SettingsPage() {
             </label>
           </div>
         </div>
-        <label className="full">Garment types (comma-separated)<input value={ds.garmentTypes} onChange={(e) => setDs({ garmentTypes: e.target.value })} /></label>
+        <label className="full">
+          Garment types (comma-separated)
+          <input value={ds.garmentTypes} onChange={(e) => setDs({ garmentTypes: e.target.value })} />
+          <small>Tip: Include "2pc.", "3pc.", or "4pc." in a garment name to count 2, 3, or 4 clothes/tags per quantity.</small>
+        </label>
         <div className="full stack compact-stack"><strong>Item gender categories</strong><small>Assign each garment to Men's, Women's or Unisex. Existing items default to Unisex until categorized.</small>{d.garmentTypes.map((garment) => <label key={garment}>{garment}<select value={d.garmentCategories?.[garment] || 'Unisex'} onChange={(e) => setD({ garmentCategories: { ...d.garmentCategories, [garment]: e.target.value as "Men's" | "Women's" | 'Unisex' } })}><option>Men's</option><option>Women's</option><option>Unisex</option></select></label>)}</div>
         <label className="full">
           Quick Add items

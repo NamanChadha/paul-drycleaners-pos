@@ -4,6 +4,7 @@ import { calculateDeliveryDate } from '../utils/date'
 import { formatMoney } from '../utils/money'
 import { useShopStore } from '../store/useShopStore'
 import { SALUTATIONS, type Salutation, splitCustomerTitle, combineCustomerName } from '../utils/customer'
+import { getGarmentPieceCount, getItemTagCount, getOrderTotalPieces } from '../utils/garments'
 import type { Customer } from '../types/models'
 
 type DraftItem = {
@@ -199,6 +200,11 @@ export function NewOrderPage() {
   }
 
   const total = useMemo(() => items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0), [items])
+  const totalPieces = useMemo(() => getOrderTotalPieces(items), [items])
+  const uniqueAddresses = useMemo(
+    () => Array.from(new Set(customers.map((c) => c.address.trim()).filter(Boolean))),
+    [customers],
+  )
 
   const updateItem = (index: number, patch: Partial<DraftItem>) => {
     userInteractedWithItems.current = true
@@ -412,7 +418,7 @@ export function NewOrderPage() {
                 onChange={(event) => { setAddress(event.target.value); const match = customers.find((c) => c.address.toLowerCase() === event.target.value.trim().toLowerCase()); if (match) selectCustomer(match) }}
                 onKeyDown={(event) => nextOnEnter(event, () => garmentRefs.current[0]?.focus())}
               />
-              <datalist id="customer-addresses">{customers.filter((c) => c.address).map((c) => <option key={c.id} value={c.address} />)}</datalist>
+              <datalist id="customer-addresses">{uniqueAddresses.map((addr) => <option key={addr} value={addr} />)}</datalist>
             </label>
 
             <label>Delivery date<input type="date" value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} /></label>
@@ -479,54 +485,69 @@ export function NewOrderPage() {
           </div>
 
           {items.length === 0 && <p className="empty-state">No garments added yet. Search for a garment or use a quick-add button to add one.</p>}
-          {items.map((item, index) => (
-            <div key={index} className="fast-item-row">
-              <select
-                ref={(node) => { garmentRefs.current[index] = node }}
-                value={item.garmentType}
-                onChange={(event) => updateItem(index, { garmentType: event.target.value, unitPrice: calculateServicePrice(event.target.value, item.serviceType) })}
-                onKeyDown={(event) => nextOnEnter(event, () => serviceRefs.current[index]?.focus())}
-              >
-                <option value="">Select garment</option>
-                {settings.garmentTypes.map((garment) => <option key={garment} value={garment}>{garment}</option>)}
-              </select>
-              <select
-                ref={(node) => { serviceRefs.current[index] = node }}
-                value={item.serviceType}
-                onChange={(event) => {
-                  const serviceType = event.target.value
-                  updateItem(index, { serviceType, unitPrice: calculateServicePrice(item.garmentType, serviceType) })
-                }}
-                onKeyDown={(event) => nextOnEnter(event, () => quantityRefs.current[index]?.focus())}
-              >
-                {settings.serviceTypes.map((service) => <option key={service} value={service}>{service}</option>)}
-              </select>
-              <input
-                ref={(node) => { quantityRefs.current[index] = node }}
-                type="number"
-                min="1"
-                value={item.quantity}
-                onChange={(event) => updateItem(index, { quantity: Number(event.target.value) })}
-                onKeyDown={(event) => nextOnEnter(event, () => priceRefs.current[index]?.focus())}
-              />
-              <input
-                ref={(node) => { priceRefs.current[index] = node }}
-                type="number"
-                value={item.unitPrice || ''}
-                placeholder="Enter rate"
-                onChange={(event) => updateItem(index, { unitPrice: Number(event.target.value) })}
-                onKeyDown={(event) => nextOnEnter(event, () => addItem())}
-              />
-              <strong>{formatMoney(item.quantity * item.unitPrice)}</strong>
-              <button type="button" className="remove-button" onClick={() => removeItem(index)}>Remove</button>
-            </div>
-          ))}
+          {items.map((item, index) => {
+            const pcsPerUnit = getGarmentPieceCount(item.garmentType)
+            const itemTags = getItemTagCount(item)
+            return (
+              <div key={index} className="fast-item-row">
+                <select
+                  ref={(node) => { garmentRefs.current[index] = node }}
+                  value={item.garmentType}
+                  onChange={(event) => updateItem(index, { garmentType: event.target.value, unitPrice: calculateServicePrice(event.target.value, item.serviceType) })}
+                  onKeyDown={(event) => nextOnEnter(event, () => serviceRefs.current[index]?.focus())}
+                >
+                  <option value="">Select garment</option>
+                  {settings.garmentTypes.map((garment) => <option key={garment} value={garment}>{garment}</option>)}
+                </select>
+                <select
+                  ref={(node) => { serviceRefs.current[index] = node }}
+                  value={item.serviceType}
+                  onChange={(event) => {
+                    const serviceType = event.target.value
+                    updateItem(index, { serviceType, unitPrice: calculateServicePrice(item.garmentType, serviceType) })
+                  }}
+                  onKeyDown={(event) => nextOnEnter(event, () => quantityRefs.current[index]?.focus())}
+                >
+                  {settings.serviceTypes.map((service) => <option key={service} value={service}>{service}</option>)}
+                </select>
+                <input
+                  ref={(node) => { quantityRefs.current[index] = node }}
+                  type="number"
+                  min="1"
+                  value={item.quantity}
+                  onChange={(event) => updateItem(index, { quantity: Number(event.target.value) })}
+                  onKeyDown={(event) => nextOnEnter(event, () => priceRefs.current[index]?.focus())}
+                />
+                <input
+                  ref={(node) => { priceRefs.current[index] = node }}
+                  type="number"
+                  value={item.unitPrice || ''}
+                  placeholder="Enter rate"
+                  onChange={(event) => updateItem(index, { unitPrice: Number(event.target.value) })}
+                  onKeyDown={(event) => nextOnEnter(event, () => addItem())}
+                />
+                <div className="item-total-cell">
+                  <strong>{formatMoney(item.quantity * item.unitPrice)}</strong>
+                  {pcsPerUnit > 1 && (
+                    <span className="piece-count-pill">
+                      {itemTags} {itemTags === 1 ? 'pc / tag' : 'pcs / tags'}
+                    </span>
+                  )}
+                </div>
+                <button type="button" className="remove-button" onClick={() => removeItem(index)}>Remove</button>
+              </div>
+            )
+          })}
         </div>
       </div>
 
       <aside className="sticky-summary card">
         <p className="eyebrow">Order total</p>
         <strong>{formatMoney(total)}</strong>
+        <div className="summary-piece-box">
+          <span className="muted" style={{ margin: 0 }}>Total Clothing / Tags</span>
+          <strong>{totalPieces} {totalPieces === 1 ? 'pc' : 'pcs'}</strong>
+        </div>
         <button
           type="button"
           className="button primary large"
