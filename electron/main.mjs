@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, shell } from 'electron'
-import { autoUpdater } from 'electron-updater'
+import updaterPkg from 'electron-updater'
+const { autoUpdater } = updaterPkg
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPosServer } from '../server.mjs'
