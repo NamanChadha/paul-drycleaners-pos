@@ -18,6 +18,16 @@ export function formatDate(value?: string | null) {
   }
 }
 
+export function formatDayMonth(value?: string | null) {
+  if (!value) return ''
+  try {
+    const d = value.includes('T') ? parseISO(value) : parseISO(value.slice(0, 10))
+    return format(d, 'dd MMM')
+  } catch {
+    return value
+  }
+}
+
 export function formatDateTime(value?: string | null) {
   if (!value) return ''
   try {

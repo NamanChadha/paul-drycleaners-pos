@@ -15,7 +15,7 @@ export function PrintPage() {
   const [isPrinting, setIsPrinting] = useState(false)
   const [printMode, setPrintMode] = useState<'preprinted' | 'full'>('preprinted')
   const [showGuide, setShowGuide] = useState(true)
-  const [tagLayout, setTagLayout] = useState<TagLayoutMode>('sheet')
+  const [tagLayout, setTagLayout] = useState<TagLayoutMode>('roll')
   const location = useLocation()
   const { orderId } = useParams()
   const { orders, customers, items, settings, toggleItemDelivery } = useShopStore()
@@ -259,24 +259,24 @@ export function PrintPage() {
               Printable Garment Tags ({totalTagCount} {totalTagCount === 1 ? 'tag' : 'tags'})
             </h3>
             <p className="muted" style={{ margin: '4px 0 0 0', fontSize: '13px' }}>
-              Multi-piece garments (2pc., 3pc., 4pc.) automatically generate 2, 3, or 4 tags per quantity.
+              1.5" × 1.5" tags for Bluprints Unnati TT (in print dialog choose 1.5 × 1.5 in / 38 × 38 mm label size, Margins: None). Multi-piece garments (2pc., 3pc., 4pc.) generate 2, 3, or 4 tags each.
             </p>
           </div>
           <div className="row" style={{ gap: 10 }}>
             <div className="mode-selector-tabs">
               <button
                 type="button"
+                className={`mode-tab-btn ${tagLayout === 'roll' ? 'active' : ''}`}
+                onClick={() => setTagLayout('roll')}
+              >
+                1.5" × 1.5" Label Roll (Bluprints TT)
+              </button>
+              <button
+                type="button"
                 className={`mode-tab-btn ${tagLayout === 'sheet' ? 'active' : ''}`}
                 onClick={() => setTagLayout('sheet')}
               >
                 Sheet Grid (Cuttable)
-              </button>
-              <button
-                type="button"
-                className={`mode-tab-btn ${tagLayout === 'roll' ? 'active' : ''}`}
-                onClick={() => setTagLayout('roll')}
-              >
-                Label Roll (1 per label)
               </button>
             </div>
             <button className="button primary" onClick={printTags} disabled={isPrinting || totalTagCount === 0}>

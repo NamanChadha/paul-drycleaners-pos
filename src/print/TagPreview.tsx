@@ -1,5 +1,5 @@
 import type { Item, Order, Settings } from '../types/models'
-import { formatDate } from '../utils/date'
+import { formatDayMonth } from '../utils/date'
 import { expandOrderTags } from '../utils/garments'
 
 export type TagLayoutMode = 'sheet' | 'roll'
@@ -8,7 +8,7 @@ export function TagPreview({
   order,
   items,
   settings,
-  layout = 'sheet',
+  layout = 'roll',
 }: {
   order: Order
   items: Item[]
@@ -16,7 +16,7 @@ export function TagPreview({
   layout?: TagLayoutMode
 }) {
   const tags = expandOrderTags(order.orderNumber, items)
-  const deliveryText = order.deliveryDate ? `Del: ${formatDate(order.deliveryDate)}` : ''
+  const deliveryText = order.deliveryDate ? formatDayMonth(order.deliveryDate) : ''
 
   return (
     <section
