@@ -1,13 +1,32 @@
+import { serviceSuffix } from '../utils/pricing'
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckSquare, Square, Printer, MessageSquare, CheckCircle2 } from 'lucide-react'
 import { useShopStore } from '../store/useShopStore'
-import type { Order } from '../types/models'
+import type { Customer, Item, Order } from '../types/models'
 import { formatDate, formatDateTime } from '../utils/date'
+import { getGarmentPieceCount, getItemTagCount, getOrderTotalPieces } from '../utils/garments'
 import { formatMoney } from '../utils/money'
 import { buildWhatsAppBillUrl, buildWhatsAppDeliveryUrl } from '../utils/whatsapp'
 
 export function OrderQueueList({ orders }: { orders: Order[] }) {
   const { customers, items, settings, updateOrderStatus, toggleItemDelivery } = useShopStore()
+
+  const customersById = useMemo(() => {
+    const map = new Map<string, Customer>()
+    for (const c of customers) map.set(c.id, c)
+    return map
+  }, [customers])
+
+  const itemsByOrderId = useMemo(() => {
+    const map = new Map<string, Item[]>()
+    for (const item of items) {
+      const list = map.get(item.orderId)
+      if (list) list.push(item)
+      else map.set(item.orderId, [item])
+    }
+    return map
+  }, [items])
 
   const changeStatus = (orderId: string, nextStatus: Order['status']) => {
     if (nextStatus !== 'delivered') return updateOrderStatus(orderId, nextStatus)
@@ -23,12 +42,13 @@ export function OrderQueueList({ orders }: { orders: Order[] }) {
 
   return (
     <div className="queue-list">
-      {orders.map((order) => {
-        const customer = customers.find((entry) => entry.id === order.customerId)
-        const orderItems = items.filter((item) => item.orderId === order.id)
+      {orders.filter((order) => order.status !== 'cancelled').map((order) => {
+        const customer = customersById.get(order.customerId)
+        const orderItems = itemsByOrderId.get(order.id) ?? []
         if (!customer) return null
 
         const deliveredCount = orderItems.filter((item) => item.isDelivered).length
+        const totalPieces = getOrderTotalPieces(orderItems)
         const bookingTimeDisplay = order.orderTime
           ? `${formatDate(order.receiptDate)} · ${order.orderTime}`
           : formatDateTime(order.createdAt)
@@ -38,7 +58,8 @@ export function OrderQueueList({ orders }: { orders: Order[] }) {
             <div className="queue-header-info">
               <span className="order-number-badge">#{order.orderNumber}</span>
               <div>
-                <h3 style={{ margin: 0 }}>{customer.name}</h3>
+                <h3 style={{ margin: 0 }}>{customer.name && !customer.name.startsWith('Customer (') ? customer.name : customer.address || 'Walk-in Customer'}</h3>
+                {customer.name && !customer.name.startsWith('Customer (') && customer.address && <p className="muted" style={{ margin: '2px 0', fontSize: '12px' }}>{customer.address}</p>}
                 <p className="muted" style={{ margin: '2px 0 0 0', fontSize: '13px' }}>
                   {customer.phone} · Booked: <strong>{bookingTimeDisplay}</strong>
                 </p>
@@ -47,30 +68,37 @@ export function OrderQueueList({ orders }: { orders: Order[] }) {
 
             <div className="queue-items-checklist">
               <div className="queue-items-title">
-                <span>Items ({deliveredCount}/{orderItems.length} delivered)</span>
-                <span className="muted" style={{ fontSize: '11px' }}>Click item to mark delivered</span>
+                <span>Items ({deliveredCount}/{orderItems.length} delivered · {totalPieces} pcs)</span>
+                <span data-guide="" className="muted" style={{ fontSize: '11px' }}>Click item to mark delivered</span>
               </div>
               <div className="queue-items-scroll">
-                {orderItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`queue-item-pill ${item.isDelivered ? 'is-done' : ''}`}
-                    onClick={() => toggleItemDelivery(item.id)}
-                    title={item.isDelivered ? 'Marked delivered. Click to unmark.' : 'Click to mark delivered'}
-                  >
-                    <button type="button" className="queue-item-check-btn">
-                      {item.isDelivered ? <CheckSquare size={16} /> : <Square size={16} />}
-                    </button>
-                    <div className="queue-item-text">
-                      <span>{item.quantity} × {item.garmentType} ({item.serviceType})</span>
-                      {item.isDelivered && item.deliveredAt && (
-                        <span className="queue-delivered-time">
-                          ✓ {formatDateTime(item.deliveredAt)}
+                {orderItems.map((item) => {
+                  const pcsPerUnit = getGarmentPieceCount(item.garmentType)
+                  const itemTags = getItemTagCount(item)
+                  return (
+                    <div
+                      key={item.id}
+                      className={`queue-item-pill ${item.isDelivered ? 'is-done' : ''}`}
+                      onClick={() => toggleItemDelivery(item.id)}
+                      title={item.isDelivered ? 'Marked delivered. Click to unmark.' : 'Click to mark delivered'}
+                    >
+                      <button type="button" className="queue-item-check-btn">
+                        {item.isDelivered ? <CheckSquare size={16} /> : <Square size={16} />}
+                      </button>
+                      <div className="queue-item-text">
+                        <span>
+                          {item.quantity} × {item.garmentType}{serviceSuffix(item.garmentType, item.serviceType)}
+                          {pcsPerUnit > 1 ? ` · ${itemTags} pcs` : ''}
                         </span>
-                      )}
+                        {item.isDelivered && item.deliveredAt && (
+                          <span className="queue-delivered-time">
+                            ✓ {formatDateTime(item.deliveredAt)}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
 
@@ -121,7 +149,7 @@ export function OrderQueueList({ orders }: { orders: Order[] }) {
                 <button
                   className="button whatsapp"
                   onClick={() =>
-                    window.open(buildWhatsAppDeliveryUrl(customer, order, settings), '_blank', 'noopener,noreferrer')
+                    window.open(buildWhatsAppDeliveryUrl(customer, order, settings, orderItems), '_blank', 'noopener,noreferrer')
                   }
                 >
                   Confirm Delivery

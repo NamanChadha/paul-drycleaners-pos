@@ -1,11 +1,15 @@
+import { requestPrint } from '../print/jobs'
+import { saved } from '../store/useShopStore'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { calculateDeliveryDate } from '../utils/date'
 import { formatMoney } from '../utils/money'
 import { useShopStore } from '../store/useShopStore'
 import { SALUTATIONS, type Salutation, splitCustomerTitle, combineCustomerName } from '../utils/customer'
+import { getGarmentPieceCount, getItemTagCount, getOrderTotalPieces } from '../utils/garments'
 import type { Customer } from '../types/models'
 
+import { services, serviceFor, priceFor, noService } from '../utils/pricing'
 type DraftItem = {
   garmentType: string
   serviceType: string
@@ -14,38 +18,51 @@ type DraftItem = {
 }
 
 export function NewOrderPage() {
+  const { orderId } = useParams()
+  return <OrderForm key={orderId ?? 'new'} orderId={orderId} />
+}
+
+function OrderForm({ orderId }: { orderId?: string }) {
   const navigate = useNavigate()
-  const { customers, settings, createOrder } = useShopStore()
-  const getDefaultPrice = (garmentType: string) => settings.garmentPrices?.[garmentType] ?? 0
-  const defaultService = settings.serviceTypes.includes('Dryclean') ? 'Dryclean' : settings.serviceTypes[0] ?? ''
+  const shop = useShopStore()
+  const { customers, settings, createOrder, updateOrder, orders } = shop
+  const storedItems = shop.items
+  const defaultService = services[0]
+  const getDefaultPrice = (name: string) => priceFor(settings, name, defaultService)
+  const calculateServicePrice = (name: string, service: string) => priceFor(settings, name, service)
 
   const makeItem = (garmentType?: string): DraftItem => {
-    const g = garmentType || settings.garmentTypes[0] || ''
+    const g = garmentType || ''
     return {
       garmentType: g,
-      serviceType: defaultService,
+      serviceType: serviceFor(g),
       quantity: 1,
-      unitPrice: getDefaultPrice(g),
+      unitPrice: g ? calculateServicePrice(g, defaultService) : 0,
     }
   }
 
-  // Customer state
-  const [title, setTitle] = useState<Salutation>('Mr.')
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [address, setAddress] = useState('')
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null)
+  const existing = orders.find(entry => entry.id === orderId)
+  const owner = customers.find(entry => entry.id === existing?.customerId)
+  const parsedName = splitCustomerTitle(owner?.name ?? '')
+  const [title, setTitle] = useState<Salutation>(owner ? parsedName.title : 'Mr.')
+  const [name, setName] = useState(parsedName.cleanName)
+  const [phone, setPhone] = useState(owner?.phone ?? '')
+  const [address, setAddress] = useState(owner?.address ?? '')
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(owner?.id ?? null)
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [suggestionField, setSuggestionField] = useState<'phone' | 'name' | null>(null)
 
-  // Order state
   const [deliveryDate, setDeliveryDate] = useState(
-    calculateDeliveryDate(settings.deliveryOffsetDays, settings.sundayClosed),
+    existing?.deliveryDate ?? calculateDeliveryDate(settings.deliveryOffsetDays, settings.sundayClosed),
   )
-  const [paidAmount, setPaidAmount] = useState(0)
-  const [notes, setNotes] = useState('')
-  const [items, setItems] = useState<DraftItem[]>([makeItem()])
-  const userInteractedWithItems = useRef(false)
+  const [paidAmount, setPaidAmount] = useState(existing?.paidAmount ?? 0)
+  const [notes, setNotes] = useState(existing?.notes ?? '')
+  const [items, setItems] = useState<DraftItem[]>(() => storedItems
+    .filter(item => item.orderId === orderId)
+    .map(({ garmentType, serviceType, quantity, unitPrice }) => ({
+      garmentType, serviceType: serviceFor(garmentType, serviceType), quantity, unitPrice,
+    })))
+  const [itemSearch, setItemSearch] = useState('')
 
   // Refs for keyboard navigation
   const phoneRef = useRef<HTMLInputElement>(null)
@@ -155,35 +172,14 @@ export function NewOrderPage() {
 
   // Fast entry handler - clicking a chip ADDS the item!
   const handleQuickAdd = (garment: string) => {
-    const defaultGarment = settings.garmentTypes[0] ?? ''
-    const defaultPrice = getDefaultPrice(garment)
+    const defaultPrice = calculateServicePrice(garment, defaultService)
 
     setItems((current) => {
-      // If table only has 1 item and user hasn't touched anything, replace the initial placeholder
-      if (
-        !userInteractedWithItems.current &&
-        current.length === 1 &&
-        current[0].garmentType === defaultGarment &&
-        current[0].quantity === 1 &&
-        current[0].unitPrice === getDefaultPrice(defaultGarment)
-      ) {
-        userInteractedWithItems.current = true
-        return [
-          {
-            garmentType: garment,
-            serviceType: defaultService,
-            quantity: 1,
-            unitPrice: defaultPrice,
-          },
-        ]
-      }
-
-      userInteractedWithItems.current = true
       return [
         ...current,
         {
           garmentType: garment,
-          serviceType: defaultService,
+          serviceType: serviceFor(garment),
           quantity: 1,
           unitPrice: defaultPrice,
         },
@@ -197,21 +193,23 @@ export function NewOrderPage() {
   }
 
   const total = useMemo(() => items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0), [items])
+  const totalPieces = useMemo(() => getOrderTotalPieces(items), [items])
+  const uniqueAddresses = useMemo(
+    () => Array.from(new Set(customers.map((c) => c.address.trim()).filter(Boolean))),
+    [customers],
+  )
 
   const updateItem = (index: number, patch: Partial<DraftItem>) => {
-    userInteractedWithItems.current = true
     setItems((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)))
   }
 
   const addItem = (focus = true) => {
-    userInteractedWithItems.current = true
     setItems((current) => [...current, makeItem()])
     if (focus) window.setTimeout(() => garmentRefs.current[items.length]?.focus(), 0)
   }
 
   const removeItem = (index: number) => {
-    userInteractedWithItems.current = true
-    setItems((current) => (current.length === 1 ? [makeItem()] : current.filter((_, itemIndex) => itemIndex !== index)))
+    setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))
   }
 
   const nextOnEnter = (event: KeyboardEvent, next?: () => void) => {
@@ -222,33 +220,39 @@ export function NewOrderPage() {
 
   // Validation: Name, phone, address are ALL optional, but at least ONE must be filled!
   const hasCustomerDetail = Boolean(name.trim() || phone.trim() || address.trim())
-  const hasValidItems = items.length > 0 && items.every((item) => item.unitPrice > 0 && item.quantity > 0)
+  const hasValidItems = items.length > 0 && items.every((item) => item.garmentType.trim() && item.unitPrice > 0 && Number.isSafeInteger(item.quantity) && item.quantity > 0 && item.quantity <= 999)
   const canSubmit = hasCustomerDetail && hasValidItems
 
-  const submit = () => {
-    if (!canSubmit) return
+  const submitting = useRef(false)
+  const submit = async (all = false) => {
+    if (!canSubmit || submitting.current) return
+    submitting.current = true
 
     const combinedName = combineCustomerName(title, name)
-    const order = createOrder({
-      customer: {
-        id: selectedCustomerId || undefined,
-        name: combinedName,
-        phone,
-        address,
-      },
-      deliveryDate,
-      paidAmount,
-      notes,
-      items,
-    })
-    navigate(`/orders/${order.id}/print`, { state: { orderCreated: true } })
+    const customerInput = {
+      id: selectedCustomerId || undefined,
+      name: combinedName,
+      phone,
+      address,
+    }
+    if (orderId) {
+      updateOrder(orderId, { customer: customerInput, deliveryDate, notes, items })
+      await saved()
+      if (all) requestPrint(orderId)
+      navigate(`/orders/${orderId}/print`)
+    } else {
+      const order = createOrder({ customer: customerInput, deliveryDate, paidAmount, notes, items })
+      await saved()
+      if (all) requestPrint(order.id)
+      navigate(`/orders/${order.id}/print`, { state: { orderCreated: true } })
+    }
   }
 
   return (
     <section className="new-order-shell">
       <div className="new-order-main stack compact-stack">
         <header className="page-header">
-          <div><p className="eyebrow">Counter flow</p><h2>New order</h2></div>
+          <div><p className="eyebrow">Counter flow</p><h2>{orderId ? 'Edit receipt' : 'New order'}</h2></div>
         </header>
 
         <div className="card compact-card customer-card">
@@ -333,22 +337,7 @@ export function NewOrderPage() {
             <label className="field-with-suggestions">
               <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span>Name (optional)</span>
-                <span className="title-pills">
-                  <button
-                    type="button"
-                    className={`title-pill-btn ${title === 'Mr.' ? 'active' : ''}`}
-                    onClick={() => setTitle('Mr.')}
-                  >
-                    Mr.
-                  </button>
-                  <button
-                    type="button"
-                    className={`title-pill-btn ${title === 'Mrs.' ? 'active' : ''}`}
-                    onClick={() => setTitle('Mrs.')}
-                  >
-                    Mrs.
-                  </button>
-                </span>
+
               </span>
               <div className="name-input-group">
                 <select
@@ -421,17 +410,20 @@ export function NewOrderPage() {
                 ref={addressRef}
                 placeholder="Locality / house no."
                 value={address}
-                onChange={(event) => setAddress(event.target.value)}
+                list="customer-addresses"
+                onChange={(event) => { setAddress(event.target.value); const match = customers.find((c) => c.address.toLowerCase() === event.target.value.trim().toLowerCase()); if (match) selectCustomer(match) }}
                 onKeyDown={(event) => nextOnEnter(event, () => garmentRefs.current[0]?.focus())}
               />
+              <datalist id="customer-addresses">{uniqueAddresses.map((addr) => <option key={addr} value={addr} />)}</datalist>
             </label>
 
             <label>Delivery date<input type="date" value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} /></label>
-            <label>Paid now<input type="number" value={paidAmount} onChange={(event) => setPaidAmount(Number(event.target.value))} /></label>
+            {!orderId && <label>Paid now<input type="number" min="0" value={paidAmount} onChange={(event) => setPaidAmount(Number(event.target.value))} /></label>}
             <label className="address-field">Notes<input value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
           </div>
 
-          {!hasCustomerDetail && (
+          {window.pos && <button type="button" className="button primary large" disabled={!canSubmit} onClick={() => submit(true)}>Save &amp; Print All</button>}
+        {!hasCustomerDetail && (
             <small style={{ color: '#d97706', marginTop: 8, display: 'block', fontWeight: 500 }}>
               * Fill at least one: Name, Phone, or Address
             </small>
@@ -468,68 +460,109 @@ export function NewOrderPage() {
               ))}
           </div>
 
+          <div className="garment-search-controls">
+            <input placeholder="Search garments to add..." value={itemSearch} onChange={(event) => setItemSearch(event.target.value)} />
+
+          </div>
+          {itemSearch.trim() && (
+            <div className="garment-search-results">
+              {settings.garmentTypes
+                .filter((garment) => garment.toLowerCase().includes(itemSearch.trim().toLowerCase()))
+                .slice(0, 12)
+                .map((garment) => (
+                  <button type="button" key={garment} className="chip" onClick={() => { handleQuickAdd(garment); setItemSearch('') }}>
+                    + {garment} <span className="chip-price-badge">₹{getDefaultPrice(garment)}</span>
+                  </button>
+                ))}
+              {!settings.garmentTypes.some((garment) => garment.toLowerCase().includes(itemSearch.trim().toLowerCase())) && <small className="empty-state">No matching garments</small>}
+            </div>
+          )}
           <div className="item-table-head">
             <span>Garment</span><span>Service</span><span>Qty</span><span>Price</span><span>Total</span><span />
           </div>
 
-          {items.map((item, index) => (
-            <div key={index} className="fast-item-row">
-              <select
-                ref={(node) => { garmentRefs.current[index] = node }}
-                value={item.garmentType}
-                onChange={(event) => updateItem(index, { garmentType: event.target.value, unitPrice: getDefaultPrice(event.target.value) })}
-                onKeyDown={(event) => nextOnEnter(event, () => serviceRefs.current[index]?.focus())}
-              >
-                {settings.garmentTypes.map((garment) => <option key={garment} value={garment}>{garment}</option>)}
-              </select>
-              <select
-                ref={(node) => { serviceRefs.current[index] = node }}
-                value={item.serviceType}
-                onChange={(event) => {
-                  const serviceType = event.target.value
-                  updateItem(index, { serviceType })
-                }}
-                onKeyDown={(event) => nextOnEnter(event, () => quantityRefs.current[index]?.focus())}
-              >
-                {settings.serviceTypes.map((service) => <option key={service} value={service}>{service}</option>)}
-              </select>
-              <input
-                ref={(node) => { quantityRefs.current[index] = node }}
-                type="number"
-                min="1"
-                value={item.quantity}
-                onChange={(event) => updateItem(index, { quantity: Number(event.target.value) })}
-                onKeyDown={(event) => nextOnEnter(event, () => priceRefs.current[index]?.focus())}
-              />
-              <input
-                ref={(node) => { priceRefs.current[index] = node }}
-                type="number"
-                value={item.unitPrice || ''}
-                placeholder="Enter rate"
-                onChange={(event) => updateItem(index, { unitPrice: Number(event.target.value) })}
-                onKeyDown={(event) => nextOnEnter(event, () => addItem())}
-              />
-              <strong>{formatMoney(item.quantity * item.unitPrice)}</strong>
-              <button type="button" className="remove-button" onClick={() => removeItem(index)}>Remove</button>
-            </div>
-          ))}
+          {items.length === 0 && <p className="empty-state">No garments added yet. Search for a garment or use a quick-add button to add one.</p>}
+          {items.map((item, index) => {
+            const pcsPerUnit = getGarmentPieceCount(item.garmentType)
+            const itemTags = getItemTagCount(item)
+            return (
+              <div key={index} className="fast-item-row">
+                <select
+                  ref={(node) => { garmentRefs.current[index] = node }}
+                  value={item.garmentType}
+                  onChange={(event) => updateItem(index, { garmentType: event.target.value, serviceType: serviceFor(event.target.value, item.serviceType), unitPrice: calculateServicePrice(event.target.value, item.serviceType) })}
+                  onKeyDown={(event) => nextOnEnter(event, () => (serviceRefs.current[index]?.disabled ? quantityRefs : serviceRefs).current[index]?.focus())}
+                >
+                  <option value="">Select garment</option>
+                  {settings.garmentTypes.map((garment) => <option key={garment} value={garment}>{garment}</option>)}
+                </select>
+                <select
+                  ref={(node) => { serviceRefs.current[index] = node }}
+                  disabled={noService(item.garmentType)} value={item.serviceType}
+                  onChange={(event) => {
+                    const serviceType = event.target.value
+                    updateItem(index, { serviceType, unitPrice: calculateServicePrice(item.garmentType, serviceType) })
+                  }}
+                  onKeyDown={(event) => nextOnEnter(event, () => quantityRefs.current[index]?.focus())}
+                >
+                  {noService(item.garmentType) ? <option value="">—</option> : services.map(service => <option key={service}>{service}</option>)}
+                </select>
+                <input
+                  ref={(node) => { quantityRefs.current[index] = node }}
+                  type="number"
+                  min="1"
+                  value={item.quantity}
+                  onChange={(event) => updateItem(index, { quantity: Number(event.target.value) })}
+                  onKeyDown={(event) => nextOnEnter(event, () => priceRefs.current[index]?.focus())}
+                />
+                <input
+                  ref={(node) => { priceRefs.current[index] = node }}
+                  type="number"
+                  value={item.unitPrice || ''}
+                  placeholder="Enter rate"
+                  onChange={(event) => updateItem(index, { unitPrice: Number(event.target.value) })}
+                  onKeyDown={(event) => nextOnEnter(event, () => addItem())}
+                />
+                <div className="item-total-cell">
+                  <strong>{formatMoney(item.quantity * item.unitPrice)}</strong>
+                  {pcsPerUnit > 1 && (
+                    <span className="piece-count-pill">
+                      {itemTags} {itemTags === 1 ? 'pc / tag' : 'pcs / tags'}
+                    </span>
+                  )}
+                </div>
+                <button type="button" className="remove-button" onClick={() => removeItem(index)}>Remove</button>
+              </div>
+            )
+          })}
         </div>
       </div>
 
       <aside className="sticky-summary card">
         <p className="eyebrow">Order total</p>
         <strong>{formatMoney(total)}</strong>
+        <div className="summary-piece-box">
+          <span className="muted" style={{ margin: 0 }}>Total Clothing / Tags</span>
+          <strong>{totalPieces} {totalPieces === 1 ? 'pc' : 'pcs'}</strong>
+        </div>
         <button
+          type="button"
           className="button primary large"
-          onClick={submit}
+          onClick={() => submit()}
           disabled={!canSubmit}
           title={!hasCustomerDetail ? 'Please enter at least one: Name, Phone, or Address' : undefined}
         >
-          Save & print
+          {orderId ? 'Save changes' : 'Save & preview'}
         </button>
+        {window.pos && <button type="button" className="button primary large" disabled={!canSubmit} onClick={() => submit(true)}>Save &amp; Print All</button>}
         {!hasCustomerDetail && (
           <small style={{ color: '#b91c1c', fontSize: '12px' }}>
             Enter at least Name, Phone, or Address to save
+          </small>
+        )}
+        {hasCustomerDetail && items.length === 0 && (
+          <small style={{ color: '#b91c1c', fontSize: '12px' }}>
+            Add at least one garment before saving
           </small>
         )}
       </aside>

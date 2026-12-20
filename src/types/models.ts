@@ -1,4 +1,5 @@
-export type OrderStatus = 'pending' | 'ready' | 'delivered'
+export type OrderStatus = 'pending' | 'ready' | 'delivered' | 'cancelled'
+
 export type PaymentStatus = 'paid' | 'partial' | 'unpaid'
 export type UserRole = 'admin' | 'reception'
 
@@ -63,6 +64,8 @@ export interface Settings {
   serviceTypes: string[]
   garmentPrices: Record<string, number>
   garmentTypes: string[]
+  rates?: Record<string, Record<string, number>>
+  showGuides?: boolean
   quickAddItems: string[]
   nextOrderNumber: number
   receiptOffsets: {
@@ -73,4 +76,30 @@ export interface Settings {
     admin: { username: string; password: string }
     reception: { username: string; password: string }
   }
+}
+
+export interface StaffEntry {
+  id: string
+  hourlyLeave?: boolean
+  kind: 'Holiday' | 'Overtime' | 'Salary' | 'Advance'
+  date: string
+  value: number
+  note: string
+}
+
+export interface StaffMember {
+  id: string
+  name: string
+  phone: string
+  entries: StaffEntry[]
+}
+
+export interface SofaBooking {
+  id: string
+  name: string
+  phone: string
+  address: string
+  seats: number
+  date: string
+  status: 'Booked' | 'Completed' | 'Cancelled'
 }

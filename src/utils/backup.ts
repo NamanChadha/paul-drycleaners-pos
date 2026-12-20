@@ -1,6 +1,6 @@
-import type { Customer, Item, Order, Payment, Settings } from '../types/models'
+import type { StaffMember, SofaBooking, Customer, Item, Order, Payment, Settings } from '../types/models'
 
-const csvCell = (value: string | number | undefined) => `"${String(value ?? '').replaceAll('"', '""')}"`
+const csvCell = (value: string | number | undefined) => `"${String(value ?? '').replace(/^[=+@\-\t\r]/, "'$&").replaceAll('"', '""')}"`
 
 export function downloadExcelBackup({ customers, orders, items, payments }: { customers: Customer[]; orders: Order[]; items: Item[]; payments: Payment[] }) {
   const customerById = new Map(customers.map((customer) => [customer.id, customer]))
@@ -29,8 +29,8 @@ export function downloadExcelBackup({ customers, orders, items, payments }: { cu
   URL.revokeObjectURL(url)
 }
 
-export function downloadTransferBackup(data: { customers: Customer[]; orders: Order[]; items: Item[]; payments: Payment[]; settings: Settings }) {
-  const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), ...data }, null, 2)], { type: 'application/json' })
+export function downloadTransferBackup(data: { customers: Customer[]; orders: Order[]; items: Item[]; payments: Payment[]; staff?: StaffMember[]; sofas?: SofaBooking[]; settings: Settings }) {
+  const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), ...data, settings: { ...data.settings, localUsers: undefined } }, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -39,8 +39,8 @@ export function downloadTransferBackup(data: { customers: Customer[]; orders: Or
   URL.revokeObjectURL(url)
 }
 
-export function isTransferBackup(value: unknown): value is { customers: Customer[]; orders: Order[]; items: Item[]; payments: Payment[]; settings: Settings } {
+export function isTransferBackup(value: unknown): value is { customers: Customer[]; orders: Order[]; items: Item[]; payments: Payment[]; staff?: StaffMember[]; sofas?: SofaBooking[]; settings: Settings } {
   if (!value || typeof value !== 'object') return false
   const backup = value as Record<string, unknown>
-  return Array.isArray(backup.customers) && Array.isArray(backup.orders) && Array.isArray(backup.items) && Array.isArray(backup.payments) && Boolean(backup.settings)
+  return (backup.staff === undefined || Array.isArray(backup.staff)) && (backup.sofas === undefined || Array.isArray(backup.sofas)) && Array.isArray(backup.customers) && Array.isArray(backup.orders) && Array.isArray(backup.items) && Array.isArray(backup.payments) && Boolean(backup.settings)
 }

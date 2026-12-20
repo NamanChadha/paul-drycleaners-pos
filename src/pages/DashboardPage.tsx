@@ -4,17 +4,17 @@ import { todayIso } from '../utils/date'
 import { formatMoney } from '../utils/money'
 
 export function DashboardPage() {
-  const { orders, customers } = useShopStore()
+  const { orders, customers, sofas } = useShopStore()
   const today = todayIso()
-  const todayOrders = orders.filter((order) => order.receiptDate === today)
+  const todayOrders = orders.filter((order) => order.receiptDate === today && order.status !== 'cancelled')
   const revenueToday = todayOrders.reduce((sum, order) => sum + order.paidAmount, 0)
-  const pendingDeliveries = orders.filter((order) => order.status !== 'delivered').length
-  const dueToday = orders.filter((order) => order.deliveryDate <= today && order.status !== 'delivered').length
-  const pendingPayments = orders.filter((order) => order.dueAmount > 0).length
+  const pendingDeliveries = orders.filter((order) => order.status !== 'delivered' && order.status !== 'cancelled').length
+  const booked = sofas.filter(booking => booking.status === 'Booked').length
+  const pendingPayments = orders.filter((order) => order.dueAmount > 0 && order.status !== 'cancelled').length
   const deliveredOrders = orders.filter((order) => order.status === 'delivered').length
   const totalOutstanding = customers.reduce((sum, customer) => sum + customer.totalDue, 0)
   const frequentCustomers = customers
-    .map((customer) => ({ customer, receipts: orders.filter((order) => order.customerId === customer.id).length }))
+    .map((customer) => ({ customer, receipts: orders.filter((order) => order.customerId === customer.id && order.status !== 'cancelled').length }))
     .filter(({ receipts }) => receipts > 1)
     .sort((a, b) => b.receipts - a.receipts || b.customer.totalDue - a.customer.totalDue)
     .slice(0, 5)
@@ -34,7 +34,7 @@ export function DashboardPage() {
         <article><span>Orders today</span><strong>{todayOrders.length}</strong></article>
         <article><span>Revenue today</span><strong>{formatMoney(revenueToday)}</strong></article>
         <article><span>Pending deliveries</span><strong>{pendingDeliveries}</strong></article>
-        <Link className="metric-link" to="/due-today"><span>Due today</span><strong>{dueToday}</strong></Link>
+        <Link className="metric-link" to="/sofas"><span>Open sofa bookings</span><strong>{booked}</strong></Link>
         <article><span>Pending payments</span><strong>{pendingPayments}</strong></article>
         <article><span>Delivered orders</span><strong>{deliveredOrders}</strong></article>
         <Link className="metric-link" to="/customers"><span>Total outstanding</span><strong>{formatMoney(totalOutstanding)}</strong></Link>

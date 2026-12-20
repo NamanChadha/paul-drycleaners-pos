@@ -1,18 +1,18 @@
 import { app, BrowserWindow, dialog, shell } from 'electron'
-import { autoUpdater } from 'electron-updater'
-import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { installHandlers } from './ipc.mjs'
+import { readFileSync } from 'node:fs'
+import updater from 'electron-updater'
+import { join } from 'node:path'
 import { createPosServer } from '../server.mjs'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
+const { autoUpdater } = updater
 
 let server
 let mainWindow
 
 async function startLocalServer() {
   const distDir = join(app.getAppPath(), 'dist')
-  const dataDir = join(app.getPath('userData'), 'data')
-  server = createPosServer({ distDir, dataDir })
+  server = createPosServer({ distDir, desktop: true })
 
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -24,10 +24,7 @@ async function startLocalServer() {
 }
 
 function createWindow(url) {
-  // Resolve icon — works both in dev and when packaged
-  const iconPath = app.isPackaged
-    ? join(process.resourcesPath, 'app', 'build', 'icon.png')
-    : join(__dirname, '..', 'build', 'icon.png')
+  const iconPath = join(app.getAppPath(), 'build', 'icon.png')
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -39,25 +36,33 @@ function createWindow(url) {
     backgroundColor: '#f7f4ef',
     autoHideMenuBar: true,  // hides the File/Edit/View menu bar; press Alt to show
     webPreferences: {
+      preload: join(app.getAppPath(), 'electron', 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   })
 
+  mainWindow.webContents.on('will-navigate', (event, target) => {
+    if (new URL(target).origin !== url) event.preventDefault()
+  })
+  mainWindow.webContents.session.setPermissionRequestHandler((_contents,_permission,callback) => callback(false))
   mainWindow.maximize()
-  mainWindow.loadURL(url)
+  mainWindow.on('closed', () => { mainWindow = null })
 
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-    if (targetUrl.startsWith('https:')) void shell.openExternal(targetUrl)
+    if (targetUrl.startsWith('https://wa.me/')) void shell.openExternal(targetUrl)
     return { action: 'deny' }
   })
+  return mainWindow.loadURL(url)
 }
 
 function setUpUpdates() {
-  if (!app.isPackaged) return
+  if (!app.isPackaged || !JSON.parse(readFileSync(join(app.getAppPath(),'package.json'),'utf8')).signedRelease) return
+  autoUpdater.autoInstallOnAppQuit = false
+  autoUpdater.on('error', () => undefined)
   autoUpdater.on('update-downloaded', () => {
-    const response = dialog.showMessageBoxSync(mainWindow, {
+    const response = dialog.showMessageBoxSync({
       type: 'info',
       buttons: ['Install and restart', 'Later'],
       defaultId: 0,
@@ -65,12 +70,27 @@ function setUpUpdates() {
     })
     if (response === 0) autoUpdater.quitAndInstall()
   })
-  autoUpdater.checkForUpdatesAndNotify().catch(() => undefined)
+  const check = () => autoUpdater.checkForUpdates().catch(() => undefined)
+  void check()
+  setInterval(check, 6 * 3600000).unref()
 }
 
-app.whenReady().then(async () => {
+app.on('second-instance', () => {
+  if (!mainWindow) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.focus()
+})
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else app.whenReady().then(async () => {
   try {
-    createWindow(await startLocalServer())
+    const url = await startLocalServer()
+    await installHandlers(url, () => mainWindow)
+    await createWindow(url)
+    app.on('activate', () => {
+      if (!mainWindow) void createWindow(url)
+    })
     setUpUpdates()
   } catch (error) {
     dialog.showErrorBox('Unable to start Paul Drycleaners POS', error instanceof Error ? error.message : String(error))

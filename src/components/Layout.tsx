@@ -1,13 +1,14 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { Shirt, LayoutDashboard, ReceiptIndianRupee, Users, Settings2, CalendarClock, PackageCheck } from 'lucide-react'
+import { Printer, Shirt, LayoutDashboard, ReceiptIndianRupee, Users, Settings2, ContactRound, Sofa } from 'lucide-react'
 
 const links = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/orders/new', label: 'New Order', icon: Shirt },
-  { to: '/due-today', label: 'Due Today', icon: CalendarClock },
-  { to: '/undelivered', label: 'Undelivered', icon: PackageCheck },
+  { to: '/staff', label: 'Staff', icon: ContactRound },
+  { to: '/sofas', label: 'Sofa Bookings', icon: Sofa },
   { to: '/orders', label: 'Orders', icon: ReceiptIndianRupee },
   { to: '/customers', label: 'Customers', icon: Users },
+  { to: '/printers', label: 'Printer Settings', icon: Printer },
   { to: '/settings', label: 'Settings', icon: Settings2 },
 ]
 
@@ -26,6 +27,7 @@ export function Layout() {
               {label}
             </NavLink>
           ))}
+                  {window.pos && <button className="button" onClick={() => location.reload()}>Lock POS</button>}
         </nav>
       </aside>
       <main className="main-panel">

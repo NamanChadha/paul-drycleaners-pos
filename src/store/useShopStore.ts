@@ -1,11 +1,16 @@
+import { extras, services } from '../utils/pricing'
 import { create } from 'zustand'
 import { persist, type PersistStorage } from 'zustand/middleware'
-import type { Customer, Item, Order, OrderStatus, Payment, PaymentStatus, Settings } from '../types/models'
+import type { StaffMember, SofaBooking, Customer, Item, Order, OrderStatus, Payment, PaymentStatus, Settings } from '../types/models'
 import { calculateDeliveryDate, todayIso } from '../utils/date'
 
 type DraftItem = Omit<Item, 'id' | 'orderId' | 'itemNo' | 'tagCode' | 'totalPrice'>
 
 interface ShopState {
+  staff: StaffMember[]
+  sofas: SofaBooking[]
+  saveMember: (member: StaffMember) => void
+  saveSofa: (booking: SofaBooking) => void
   customers: Customer[]
   orders: Order[]
   items: Item[]
@@ -20,43 +25,55 @@ interface ShopState {
     notes: string
     items: DraftItem[]
   }) => Order
+  updateOrder: (orderId: string, input: { customer: { id?: string; name: string; phone: string; address: string }; deliveryDate: string; notes: string; items: DraftItem[] }) => void
+  cancelOrder: (orderId: string) => void
   updateOrderStatus: (orderId: string, status: OrderStatus, handover?: { deliveredBy: string; deliveryNote: string }) => void
   toggleItemDelivery: (itemId: string, deliveredBy?: string) => void
   recordPayment: (input: Omit<Payment, 'id' | 'createdAt'>) => void
   updateSettings: (patch: Partial<Settings>) => void
-  replaceData: (backup: Pick<ShopState, 'customers' | 'orders' | 'items' | 'payments' | 'settings'>) => void
+  replaceData: (backup: Pick<ShopState, 'staff' | 'sofas' | 'customers' | 'orders' | 'items' | 'payments' | 'settings'>) => void
 }
+
+let pending = Promise.resolve()
+let failed = false
+
+function failStorage(): never {
+  failed = true
+  window.dispatchEvent(new Event('storage-failure'))
+  throw new Error('Storage unavailable')
+}
+
+export const saved = () => pending
 
 const folderStorage = {
   async getItem(name: string) {
-    try {
-      const response = await fetch('/api/store')
-      if (response.ok) {
-        const saved = await response.json()
-        if (saved) return saved
-      }
-    } catch {
-      // Local service not available or running standalone
+    if (window.pos) return JSON.parse(window.pos.read())
+    const response = await fetch('/api/store')
+    if (!(response.headers.get('content-type') ?? '').includes('application/json')) {
+      if (import.meta.env.DEV) return JSON.parse(localStorage.getItem(name) ?? 'null')
+      return failStorage()
     }
-    const previous = localStorage.getItem(name)
-    return previous ? JSON.parse(previous) : null
+    if (!response.ok) return failStorage()
+    return await response.json() ?? JSON.parse(localStorage.getItem(name) ?? 'null')
   },
-  async setItem(name: string, value: unknown) {
-    try {
-      localStorage.setItem(name, JSON.stringify(value))
-    } catch (e) {
-      console.warn('Could not save to localStorage:', e)
+  setItem(name: string, value: unknown) {
+    if (failed) return failStorage()
+    const text = JSON.stringify(value)
+    if (window.pos) {
+      if (!window.pos.write(text)) failStorage()
+      return
     }
-    try {
-      await fetch('/api/store', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
-    } catch {
-      // Local file service not available
+    if (import.meta.env.DEV) {
+      localStorage.setItem(name, text)
+      return
     }
+    pending = pending.then(async () => {
+      const response = await fetch('/api/store', { method:'PUT', headers:{'Content-Type':'application/json'}, body:text })
+      if (!response.ok) failStorage()
+    }).catch(failStorage)
+    return pending
   },
-  async removeItem(name: string) {
-    try { localStorage.removeItem(name) } catch { /* Browser storage may be unavailable. */ }
-    try { await fetch('/api/store', { method: 'DELETE' }) } catch { /* Local server may be unavailable. */ }
-  },
+  removeItem() { throw new Error('Use backup and restore') },
 } as PersistStorage<ShopState>
 
 const seedSettings: Settings = {
@@ -65,7 +82,7 @@ const seedSettings: Settings = {
   phone: '85292-00026, 98962-03343',
   deliveryOffsetDays: 3,
   sundayClosed: true,
-  serviceTypes: ['Dryclean', 'Steam Press', 'Charakh'],
+  serviceTypes: services,
   garmentPrices: {
     'Suit 2pc.': 300,
     'Suit 3pc.': 400,
@@ -98,6 +115,7 @@ const seedSettings: Settings = {
     'Ladies Top': 100,
   },
   garmentTypes: [
+    ...extras,
     'Suit 2pc.', 'Suit 3pc.', 'Coat', 'Pant', 'J/Jacket', 'Kurta', 'Sweat Shirt', 'Sweater HS', 'lower',
     'Jackets', 'Half Jacket', 'Leather Jacket', 'suede jacket', 'Gents Shawl', 'Shirts', 'Sherwani Indo Western',
     'Over Coat', 'stall', 'Pair of Shoes', 'ladiesSuit 2pc', 'Bridal Lehanga', 'Ladies Suit 3pc', 'Shawl',
@@ -106,12 +124,13 @@ const seedSettings: Settings = {
     'Blanket Single', 'Blanket Double', 'Curtains', 'Bed Sheets Single', 'Bed Sheets Double', 'Hand Bag',
     'Backpack', 'trolley', 'Blinds', 'Carpets', 'Quilt Single', 'Quilt Double',
   ],
+
   quickAddItems: ['Shirts', 'Pant', 'Suit 2pc.', 'Saree'],
   nextOrderNumber: 1,
   receiptOffsets: { top: 0, left: 0 },
   localUsers: {
-    admin: { username: 'admin', password: 'admin123' },
-    reception: { username: 'reception', password: 'reception123' },
+    admin: { username: 'admin', password: '' },
+    reception: { username: 'reception', password: '' },
   },
 }
 
@@ -126,6 +145,16 @@ export const useShopStore = create<ShopState>()(
       orders: [],
       items: [],
       payments: [],
+      staff: [],
+      sofas: [],
+      saveMember: member => set(state => ({
+        staff: state.staff.some(row => row.id === member.id)
+          ? state.staff.map(row => row.id === member.id ? member : row) : [member, ...state.staff],
+      })),
+      saveSofa: booking => set(state => ({
+        sofas: state.sofas.some(row => row.id === booking.id)
+          ? state.sofas.map(row => row.id === booking.id ? booking : row) : [booking, ...state.sofas],
+      })),
       settings: seedSettings,
       addOrUpdateCustomer: (input) => {
         const normalizedPhone = (input.phone || '').replace(/\D/g, '')
@@ -185,8 +214,15 @@ export const useShopStore = create<ShopState>()(
           }
         }
 
-        // 4. Create new customer
-        const fallbackName = trimmedName || (input.phone?.trim() ? `Customer (${input.phone.trim()})` : input.address?.trim() ? `Customer (${input.address.trim().slice(0, 20)})` : 'Walk-in Customer')
+        // 4. Match address-only customers when no name or phone is supplied
+        const trimmedAddress = (input.address || '').trim()
+        if (!trimmedName && !hasPhone && trimmedAddress) {
+          const existingByAddress = get().customers.find((c) => c.address.trim().toLowerCase() === trimmedAddress.toLowerCase())
+          if (existingByAddress) return existingByAddress
+        }
+
+        // 5. Create new customer
+        const fallbackName = trimmedName || (input.phone?.trim() ? `Customer (${input.phone.trim()})` : '')
         const customer: Customer = {
           id: id(),
           name: fallbackName,
@@ -214,7 +250,8 @@ export const useShopStore = create<ShopState>()(
       },
       createOrder: ({ customer: customerInput, deliveryDate, paidAmount, notes, items }) => {
         const customer = get().addOrUpdateCustomer(customerInput)
-        const orderNumber = get().settings.nextOrderNumber
+        let orderNumber = get().settings.nextOrderNumber
+        while (get().orders.some(order => order.orderNumber === orderNumber)) orderNumber++
         const totalAmount = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
         const orderId = id()
         const now = new Date()
@@ -265,10 +302,54 @@ export const useShopStore = create<ShopState>()(
           customers: state.customers.map((entry) =>
             entry.id === customer.id ? { ...entry, totalDue: entry.totalDue + order.dueAmount } : entry,
           ),
-          settings: { ...state.settings, nextOrderNumber: orderNumber >= 10000 ? 1 : orderNumber + 1 },
+          settings: { ...state.settings, nextOrderNumber: orderNumber + 1 },
         }))
         return order
       },
+      updateOrder: (orderId, input) => {
+        const state = get()
+        const existing = state.orders.find((order) => order.id === orderId)
+        if (!existing || existing.status === 'cancelled') return
+        const customer = state.addOrUpdateCustomer({ ...input.customer, id: input.customer.id || existing.customerId })
+        const oldItems = state.items.filter((item) => item.orderId === orderId)
+        const oldDue = existing.dueAmount
+        const totalAmount = input.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
+        const paidAmount = Math.min(existing.paidAmount, totalAmount)
+        const dueAmount = Math.max(totalAmount - paidAmount, 0)
+        const nextItems: Item[] = input.items.map((draft, index) => {
+          const previous = oldItems[index]
+          return {
+            ...draft, id: previous?.id ?? id(), orderId, itemNo: index + 1,
+            totalPrice: draft.quantity * draft.unitPrice,
+            tagCode: previous?.tagCode ?? `${existing.orderNumber}-${index + 1}`,
+            isDelivered: previous?.isDelivered ?? false,
+            deliveredAt: previous?.deliveredAt,
+            deliveredBy: previous?.deliveredBy,
+          }
+        })
+        set((current) => ({
+          orders: current.orders.map((order) => order.id === orderId ? {
+            ...order, customerId: customer.id, deliveryDate: input.deliveryDate,
+            notes: input.notes, totalAmount, paidAmount, dueAmount,
+            paymentStatus: paymentStatus(paidAmount, totalAmount),
+            status: nextItems.length > 0 && nextItems.every((item) => item.isDelivered) ? 'delivered' : (order.status === 'delivered' ? 'ready' : order.status),
+          } : order),
+          items: [...nextItems, ...current.items.filter((item) => item.orderId !== orderId)],
+          customers: current.customers.map((entry) => entry.id === existing.customerId && entry.id === customer.id
+            ? { ...entry, totalDue: Math.max(0, entry.totalDue - oldDue + dueAmount) }
+            : entry.id === existing.customerId ? { ...entry, totalDue: Math.max(0, entry.totalDue - oldDue) }
+            : entry.id === customer.id ? { ...entry, totalDue: entry.totalDue + dueAmount } : entry),
+        }))
+      },
+      cancelOrder: (orderId) => set((state) => {
+        const order = state.orders.find((entry) => entry.id === orderId)
+        if (!order || order.status === 'cancelled') return state
+        return {
+          orders: state.orders.map((entry) => entry.id === orderId ? { ...entry, status: 'cancelled' } : entry),
+          customers: state.customers.map((customer) => customer.id === order.customerId
+            ? { ...customer, totalDue: Math.max(0, customer.totalDue - order.dueAmount) } : customer),
+        }
+      }),
       updateOrderStatus: (orderId, status, handover) => {
         const nowIso = new Date().toISOString()
         set((state) => {
@@ -389,14 +470,17 @@ export const useShopStore = create<ShopState>()(
         orders: backup.orders,
         items: backup.items,
         payments: backup.payments,
+        staff: backup.staff,
+        sofas: backup.sofas,
         settings: { ...seedSettings, ...backup.settings },
       })),
     }),
     {
       name: 'paul-drycleaners-store',
       storage: folderStorage,
-      onRehydrateStorage: () => (state) => {
-        if (state) void folderStorage.setItem('paul-drycleaners-store', { state, version: 0 })
+      skipHydration: true,
+      onRehydrateStorage: () => (state, error) => {
+        if (!state || error) return failStorage()
       },
       merge: (persistedState, currentState) => {
         const persisted = persistedState as Partial<ShopState> | undefined
@@ -414,19 +498,13 @@ export const useShopStore = create<ShopState>()(
               ...seedSettings.localUsers,
               ...(persisted?.settings?.localUsers ?? {}),
             },
-            serviceTypes:
-              persisted?.settings?.serviceTypes?.map((service) => (service === 'Press' ? 'Steam Press' : service)) ??
-              (Object.keys((persisted?.settings as Settings & { servicePrices?: Record<string, number> })?.servicePrices ?? {})
-                .map((service) => (service === 'Press' ? 'Steam Press' : service))
-                .filter(Boolean).length
-                ? Object.keys((persisted?.settings as Settings & { servicePrices?: Record<string, number> })?.servicePrices ?? {})
-                    .map((service) => (service === 'Press' ? 'Steam Press' : service))
-                : seedSettings.serviceTypes),
-            garmentTypes: [...new Set([...seedSettings.garmentTypes, ...(persisted?.settings?.garmentTypes ?? []).filter((type) => !['Shirt', 'Suit'].includes(type))])],
+            serviceTypes: services,
+            garmentTypes: [...new Set([...(persisted?.settings?.garmentTypes ?? seedSettings.garmentTypes), ...extras.filter(extra => !persisted?.settings?.garmentTypes?.some(name => name.toLowerCase().replaceAll(" ", "") === extra.toLowerCase().replaceAll(" ", "")))])],
+
             quickAddItems: [...new Set((persisted?.settings?.quickAddItems ?? seedSettings.quickAddItems).filter(Boolean))],
             garmentPrices: {
-              ...Object.fromEntries(Object.entries(persisted?.settings?.garmentPrices ?? {}).filter(([name]) => !['Shirt', 'Suit', 'Saree', 'Pant'].includes(name))),
-              ...seedSettings.garmentPrices,
+
+              ...seedSettings.garmentPrices, ...persisted?.settings?.garmentPrices,
             },
           },
         }

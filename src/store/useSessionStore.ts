@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+
 import type { UserRole } from '../types/models'
 
 interface SessionState {
@@ -9,14 +9,9 @@ interface SessionState {
   logoutLocal: () => void
 }
 
-export const useSessionStore = create<SessionState>()(
-  persist(
-    (set) => ({
-      role: 'admin',
-      username: 'admin',
-      loginLocal: (role, username) => set({ role, username }),
-      logoutLocal: () => set({ role: 'admin', username: 'admin' }),
-    }),
-    { name: 'paul-drycleaners-session' },
-  ),
-)
+export const useSessionStore = create<SessionState>((set) => ({
+  role: null,
+  username: null,
+  loginLocal: (role, username) => set({ role, username }),
+  logoutLocal: () => window.location.reload(),
+}))

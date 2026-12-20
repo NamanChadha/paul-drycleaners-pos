@@ -1,31 +1,90 @@
-name: Build desktop releases
+name: Build desktop installers
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     strategy:
+      fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            command: npm run dist:win -- --publish always
-          - os: macos-latest
-            command: npm run dist:mac -- --publish always
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
-      - run: ${{ matrix.command }}
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run test:desktop
+      - name: Local test installers
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
         env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            npx --no-install electron-builder --mac dmg zip --arm64 --x64 --publish never
+          else
+            npx --no-install electron-builder --win nsis --x64 --publish never
+          fi
+      - name: Sign Windows
+        if: github.event_name == 'push' && runner.os == 'Windows'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.WIN_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CERTIFICATE_PASSWORD }}
+        run: |
+          test -n "$CSC_LINK"
+          npx --no-install electron-builder --win nsis --x64 --publish never -c.forceCodeSigning=true -c.extraMetadata.signedRelease=true
+      - name: Sign and notarize macOS
+        if: github.event_name == 'push' && runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          test -n "$CSC_LINK" && test -n "$APPLE_ID" && test -n "$APPLE_APP_SPECIFIC_PASSWORD" && test -n "$APPLE_TEAM_ID" || exit 1
+          npx --no-install electron-builder --mac dmg zip --arm64 --x64 --publish never -c.forceCodeSigning=true -c.mac.notarize=true -c.extraMetadata.signedRelease=true
+          for app in release/mac*/*.app; do codesign --verify --deep --strict "$app"; xcrun stapler validate "$app"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest*.yml
+  draft:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: installers
+      - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -s installers/latest.yml
+          test -s installers/latest-mac.yml
+          gh release create "$GITHUB_REF_NAME" installers/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes

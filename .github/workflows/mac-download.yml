@@ -1,0 +1,47 @@
+name: Mac download
+on:
+  push:
+    tags: ['mac-preview-*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint && npm test && npm run build
+      - run: npx --no-install electron-builder --mac dmg --arm64 --x64 --publish never -c.mac.identity=-
+      - run: |
+          for app in release/mac*/*.app; do codesign --verify --deep --strict "$app"; done
+          for arch in arm64 x64; do hdiutil verify release/*-"$arch".dmg; done
+          cd release
+          shasum -a 256 *.dmg > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-downloads
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/SHA256SUMS.txt
+  publish:
+    needs: mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-downloads
+          path: installers
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" installers/*.dmg installers/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Paul Drycleaners POS for Mac ($GITHUB_REF_NAME)" --notes "Choose arm64 for Apple silicon or x64 for Intel. Open the DMG and drag Paul Drycleaners POS to Applications. This test build is ad hoc signed and has not been notarized by Apple. Automatic updates are disabled. Back up your shop before upgrading."

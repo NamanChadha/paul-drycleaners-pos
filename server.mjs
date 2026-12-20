@@ -1,5 +1,6 @@
+import { database } from './electron/database.mjs'
 import { createServer } from 'node:http'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,33 +30,31 @@ const sendJson = (response, status, body) => {
 export function createPosServer({
   distDir = join(appDir, 'dist'),
   dataDir = join(appDir, 'data'),
+  desktop = false,
 } = {}) {
-  const dataFile = join(dataDir, 'paul-drycleaners-data.json')
+  const db = desktop ? null : database(dataDir)
 
   return createServer(async (request, response) => {
   try {
-    const url = new URL(request.url ?? '/', `http://${request.headers.host}`)
+    const host = request.headers.host
+    if (![`127.0.0.1:${request.socket.localPort}`, `localhost:${request.socket.localPort}`].includes(host)) return sendJson(response,403,{})
+    const url = new URL(request.url ?? '/', 'http://' + host)
+    response.setHeader('X-Content-Type-Options','nosniff')
+    response.setHeader('Cache-Control','no-store')
+    if (desktop) response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     if (url.pathname === '/api/store') {
-      if (request.method === 'GET') {
-        if (!existsSync(dataFile)) return sendJson(response, 200, null)
-        try { return sendJson(response, 200, JSON.parse(await readFile(dataFile, 'utf8'))) } catch { return sendJson(response, 500, { error: 'Could not read local data file.' }) }
+      if (!db || (request.headers.origin && request.headers.origin !== 'http://' + host)) return sendJson(response,403,{})
+      if (request.method === 'GET') return sendJson(response,200,db.read())
+      if (request.method !== 'PUT' || request.headers.origin !== 'http://' + host ||
+          !request.headers['content-type']?.startsWith('application/json')) return sendJson(response,405,{})
+      let body = ''
+      request.setEncoding('utf8')
+      for await (const chunk of request) {
+        body += chunk
+        if (body.length > 64000000) return sendJson(response,413,{})
       }
-      if (request.method === 'PUT') {
-        let body = ''
-        for await (const chunk of request) body += chunk
-        try {
-          const data = JSON.parse(body)
-          await mkdir(dataDir, { recursive: true })
-          await writeFile(dataFile, JSON.stringify(data, null, 2), 'utf8')
-          return sendJson(response, 200, { saved: true })
-        } catch { return sendJson(response, 400, { error: 'Invalid data received.' }) }
-      }
-      if (request.method === 'DELETE') {
-        await mkdir(dataDir, { recursive: true })
-        await writeFile(dataFile, 'null', 'utf8')
-        return sendJson(response, 200, { cleared: true })
-      }
-      return sendJson(response, 405, { error: 'Method not allowed.' })
+      db.save(JSON.parse(body))
+      return sendJson(response,200,{saved:true})
     }
 
     const requestedPath = url.pathname === '/' ? '/index.html' : url.pathname

@@ -6,27 +6,32 @@ import { DashboardPage } from './pages/DashboardPage'
 import { NewOrderPage } from './pages/NewOrderPage'
 import { OrdersPage } from './pages/OrdersPage'
 import { PrintPage } from './pages/PrintPage'
+import { PrinterSettings } from './pages/PrinterSettings'
 import { SettingsPage } from './pages/SettingsPage'
-import { DueTodayPage } from './pages/DueTodayPage'
-import { UndeliveredPage } from './pages/UndeliveredPage'
+import { StaffPage } from './pages/StaffPage'
+import { SofaBookingsPage } from './pages/SofaBookingsPage'
 
+import { useShopStore } from './store/useShopStore'
 export default function App() {
+  const guides = useShopStore(state => state.settings.showGuides ?? true)
   return (
     <AuthGate>
-      <BrowserRouter>
+      <div className={guides ? undefined : "hide-guides"}><BrowserRouter>
         <Routes>
           <Route element={<Layout />}>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/orders/new" element={<NewOrderPage />} />
-            <Route path="/due-today" element={<DueTodayPage />} />
-            <Route path="/undelivered" element={<UndeliveredPage />} />
+            <Route path="/orders/:orderId/edit" element={<NewOrderPage />} />
+            <Route path="/staff" element={<StaffPage />} />
+            <Route path="/sofas" element={<SofaBookingsPage />} />
             <Route path="/orders" element={<OrdersPage />} />
             <Route path="/orders/:orderId/print" element={<PrintPage />} />
             <Route path="/customers" element={<CustomersPage />} />
+            <Route path="/printers" element={<PrinterSettings />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
         </Routes>
-      </BrowserRouter>
+      </BrowserRouter></div>
     </AuthGate>
   )
 }
